@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 JuicyMangoCode
+// Additional terms under section 7 of the GPL apply. See the NOTICE file.
+
+// The navigation sidebar on the left of the window: the pages as rows of icon and name,
+// which folds down to a rail of icons when asked or when the window is narrow.
+
+import { Icon, Theme } from "settings.slint";
+
+// Widths of the sidebar open and folded, and where every row's icon sits in both, so the
+// icons stay put while it folds and only the names fade.
+export global NavMetrics {
+    out property <length> open-width: 200px;
+    out property <length> rail-width: 56px;
+    out property <length> icon-size: 18px;
+    out property <length> icon-x: (self.rail-width - self.icon-size) / 2;
+}
+
+export global NavGlyphs {
+    out property <string> status: "M3 12 H7 L9.5 6 L14.5 18 L17 12 H21";
+    out property <string> clips: "M4 5 H20 V19 H4 Z M10 9.5 L15 12 L10 14.5 Z";
+    out property <string> games: "M7 8 H17 C19.2 8 21 9.8 21 12 V13 C21 14.7 19.7 16 18 16 C17 16 16.2 15.6 15.6 14.9 L14 13 H10 L8.4 14.9 C7.8 15.6 7 16 6 16 C4.3 16 3 14.7 3 13 V12 C3 9.8 4.8 8 7 8 Z M7.5 10.5 V13.5 M6 12 H9 M15.5 11 H16.5 M17.5 13 H18.5";
+    out property <string> settings: "M4 6 H13 M17 6 H20 M15 4 V8 M4 12 H7 M11 12 H20 M9 10 V14 M4 18 H15 M19 18 H20 M17 16 V20";
+    out property <string> about: "M12 3 C17 3 21 7 21 12 C21 17 17 21 12 21 C7 21 3 17 3 12 C3 7 7 3 12 3 Z M12 11 V16.5 M12 7.5 V8.5";
+    // A panel with its left part marked off: fold or unfold the sidebar.
+    out property <string> fold: "M4 5 H20 V19 H4 Z M9.5 5 V19";
+}
+
+component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <string> glyph;
+    in property <string> badge;
+    in property <bool> selected;
+    in property <bool> folded;
+    // Where the pointer is over this row, for the tooltip the rail shows instead of names.
+    out property <bool> hovered: touch.has-hover;
+    callback clicked();
+    height: 38px;
+    background: root.selected ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    Icon {
+        x: NavMetrics.icon-x;
+        y: (parent.height - self.height) / 2;
+        width: NavMetrics.icon-size;
+        height: NavMetrics.icon-size;
+        glyph: root.glyph;
+        stroke: root.selected || touch.has-hover ? Theme.text : Theme.faint;
+    }
+    Text {
+        x: NavMetrics.icon-x + NavMetrics.icon-size + 12px;
+        width: parent.width - self.x - (root.badge != "" ? 44px : 12px);
+        height: parent.height;
+        text: root.text;
+        font-size: 13.5px;
+        font-weight: root.selected ? 700 : 500;
+        color: root.selected || touch.has-hover ? Theme.text : Theme.muted;
+        vertical-alignment: center;
+        overflow: elide;
+        opacity: root.folded ? 0 : 1;
+        animate opacity { duration: 100ms; }
+    }
+    if root.badge != "" && !root.folded: Text {
+        x: parent.width - self.width - 14px;
+        width: 36px;
+        height: parent.height;
+        text: root.badge;
+        font-size: 12px;
+        color: root.selected || touch.has-hover ? Theme.text : Theme.faint;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A part of the page above it, a step in from the pages.
+component NavSubItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+    height: 29px;
+    background: touch.has-hover ? Theme.hover : transparent;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+    // A mark beside the part on show, in line with the icons above.
+    Rectangle {
+        x: NavMetrics.icon-x + NavMetrics.icon-size / 2 - 1px;
+        y: 6px;
+        width: 2px;
+        height: parent.height - 12px;
+        border-radius: 1px;
+        background: root.selected ? Theme.text : Theme.line;
+    }
+    Text {
+        x: NavMetrics.icon-x + NavMetrics.icon-size + 12px;
+        width: parent.width - self.x - 12px;
+        height: parent.height;
+        text: root.text;
+        font-size: 12.5px;
+        font-weight: root.selected ? 700 : 500;
+        color: root.selected || touch.has-hover ? Theme.text : Theme.muted;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component NavBar inherits Rectangle {
+    in-out property <int> page;
+    // The parts of the Settings page, which one is on show, and a click on one.
+    in property <[string]> settings-parts;
+    in property <int> settings-part;
+    callback settings-jump(int);
+    // Folded by choice (the button), and whether there's room to open at all.
+    in property <bool> folded-by-choice;
+    in property <bool> room;
+    in property <string> clips-badge;
+    in property <string> state;
+    in property <bool> recording;
+    in property <bool> connected;
+    callback fold-changed(bool);
+    // What the rail's tooltip should say, and where (relative to the bar); empty: none.
+    out property <string> hint: !root.folded ? ""
+        : status.hovered ? root.state
+        : i0.hovered ? i0.text : i1.hovered ? i1.text : i2.hovered ? i2.text
+        : i3.hovered ? i3.text : i4.hovered ? i4.text : "";
+    out property <length> hint-y: status.hovered ? footer.y + status.y + status.height / 2
+        : i0.hovered ? top.y + i0.y + i0.height / 2 : i1.hovered ? top.y + i1.y + i1.height / 2
+        : i2.hovered ? top.y + i2.y + i2.height / 2 : i3.hovered ? top.y + i3.y + i3.height / 2
+        : bottom.y + i4.y + i4.height / 2;
+    out property <bool> folded: root.folded-by-choice || !root.room;
+
+    width: root.folded ? NavMetrics.rail-width : NavMetrics.open-width;
+    animate width { duration: 120ms; easing: ease-in-out; }
+    background: Theme.sidebar;
+    clip: true;
+
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.line;
+    }
+
+    VerticalLayout {
+        // The name and the fold button. Folded, the button moves to the middle.
+        Rectangle {
+            height: 52px;
+            // The feather stays put while the name fades; it gives way to the fold button
+            // when that sits in the middle of the rail.
+            Image {
+                x: NavMetrics.icon-x - 1px;
+                y: (parent.height - self.height) / 2;
+                width: NavMetrics.icon-size + 2px;
+                height: self.width;
+                source: @image-url("feather.png");
+                opacity: root.folded && root.room ? 0 : 1;
+                animate opacity { duration: 100ms; }
+            }
+            Text {
+                x: NavMetrics.icon-x + NavMetrics.icon-size + 12px;
+                width: parent.width - self.x - 44px;
+                height: parent.height;
+                text: "Feather";
+                font-size: 15px;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+                opacity: root.folded ? 0 : 1;
+                animate opacity { duration: 100ms; }
+            }
+            if root.room: fold := Rectangle {
+                x: root.folded ? (parent.width - self.width) / 2 : parent.width - self.width - 12px;
+                y: (parent.height - self.height) / 2;
+                width: 30px;
+                height: 30px;
+                border-radius: 6px;
+                background: fold-touch.has-hover ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-label: root.folded ? "Expand the sidebar" : "Collapse the sidebar";
+                accessible-action-default => { root.fold-changed(!root.folded-by-choice); }
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 18px;
+                    height: 18px;
+                    glyph: NavGlyphs.fold;
+                    stroke: fold-touch.has-hover ? Theme.text : Theme.faint;
+                }
+                fold-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.fold-changed(!root.folded-by-choice); }
+                }
+            }
+        }
+        top := VerticalLayout {
+            accessible-role: tab-list;
+            i0 := NavItem {
+                text: "Status";
+                glyph: NavGlyphs.status;
+                selected: root.page == 0;
+                folded: root.folded;
+                clicked => { root.page = 0; }
+            }
+            i1 := NavItem {
+                text: "Clips";
+                glyph: NavGlyphs.clips;
+                badge: root.clips-badge;
+                selected: root.page == 1;
+                folded: root.folded;
+                clicked => { root.page = 1; }
+            }
+            i2 := NavItem {
+                text: "Games";
+                glyph: NavGlyphs.games;
+                selected: root.page == 2;
+                folded: root.folded;
+                clicked => { root.page = 2; }
+            }
+            i3 := NavItem {
+                text: "Settings";
+                glyph: NavGlyphs.settings;
+                selected: root.page == 3;
+                folded: root.folded;
+                clicked => { root.page = 3; }
+            }
+            // Settings is one long page; its parts are listed here while it is open.
+            if root.page == 3 && !root.folded: VerticalLayout {
+                padding-bottom: 4px;
+                for part[index] in root.settings-parts: NavSubItem {
+                    text: part;
+                    selected: root.settings-part == index;
+                    clicked => { root.settings-jump(index); }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+        bottom := VerticalLayout {
+            i4 := NavItem {
+                text: "About";
+                glyph: NavGlyphs.about;
+                selected: root.page == 4;
+                folded: root.folded;
+                clicked => { root.page = 4; }
+            }
+        }
+        footer := VerticalLayout {
+            padding-top: 6px;
+            Rectangle {
+                height: 1px;
+                background: Theme.line;
+            }
+            status := Rectangle {
+                out property <bool> hovered: status-touch.has-hover;
+                height: 44px;
+                background: status-touch.has-hover ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-label: "Recorder: " + root.state;
+                accessible-action-default => { root.page = 0; }
+                Rectangle {
+                    x: NavMetrics.icon-x + (NavMetrics.icon-size - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: root.recording ? #e53935 : root.connected ? #4caf50 : transparent;
+                    border-width: root.connected ? 0px : 1.5px;
+                    border-color: Theme.faint;
+                }
+                Text {
+                    x: NavMetrics.icon-x + NavMetrics.icon-size + 12px;
+                    width: parent.width - self.x - 12px;
+                    height: parent.height;
+                    text: root.state;
+                    font-size: 12.5px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    opacity: root.folded ? 0 : 1;
+                    animate opacity { duration: 100ms; }
+                }
+                status-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.page = 0; }
+                }
+            }
+        }
+    }
+}
+
+export component NavHint inherits Rectangle {
+    in property <string> text;
+    height: 26px;
+    width: label.preferred-width + 20px;
+    border-radius: 5px;
+    background: #2b2b2e;
+    border-width: 1px;
+    border-color: #ffffff1f;
+    drop-shadow-blur: 8px;
+    drop-shadow-color: #00000066;
+    label := Text {
+        x: 10px;
+        height: parent.height;
+        text: root.text;
+        font-size: 12.5px;
+        color: #f2f2f2;
+        vertical-alignment: center;
+    }
+}

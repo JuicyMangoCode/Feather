@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 JuicyMangoCode
+// Additional terms under section 7 of the GPL apply. See the NOTICE file.
+
+// Building blocks for the Settings tab: a sidebar of grouped pages, and pages made of
+// cards of rows (what the setting is on the left, its control on the right).
+
+import { Palette } from "std-widgets.slint";
+
+export global Theme {
+    out property <color> text: Palette.foreground;
+    out property <color> muted: Palette.foreground.transparentize(38%);
+    out property <color> faint: Palette.foreground.transparentize(55%);
+    out property <color> card: Palette.foreground.transparentize(95%);
+    out property <color> line: Palette.foreground.transparentize(89%);
+    out property <color> sidebar: Palette.foreground.transparentize(96.5%);
+    out property <color> hover: Palette.foreground.transparentize(94%);
+    out property <color> selected: Palette.foreground.transparentize(87%);
+    out property <color> accent: #e8b931;
+    out property <color> track-off: Palette.foreground.transparentize(72%);
+}
+
+// A small line icon, drawn from SVG path commands on a 24-unit grid.
+export component Icon inherits Path {
+    in property <string> glyph;
+    commands: root.glyph;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: Theme.faint;
+    stroke-width: 1.6px;
+    fill: transparent;
+}
+
+export component Toggle inherits HorizontalLayout {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    spacing: 8px;
+    alignment: end;
+    Text {
+        text: root.checked ? "ON" : "OFF";
+        font-size: 11px;
+        color: Theme.muted;
+        vertical-alignment: center;
+    }
+    VerticalLayout {
+    alignment: center;
+    track := Rectangle {
+        width: 38px;
+        height: 20px;
+        border-radius: 10px;
+        opacity: root.enabled ? 1 : 0.45;
+        background: root.checked ? Theme.accent : Theme.track-off;
+        accessible-role: checkbox;
+        accessible-checked: root.checked;
+        animate background { duration: 150ms; }
+        Rectangle {
+            x: root.checked ? parent.width - self.width - 3px : 3px;
+            y: 3px;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: root.checked ? #1d1d1f : #e4e4e7;
+            animate x {
+                duration: 150ms;
+                easing: ease-out;
+            }
+        }
+        TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => {
+                root.checked = !root.checked;
+                root.toggled(root.checked);
+            }
+        }
+    }
+    }
+}
+
+// One setting: its name and a plain explanation, and its control (the children).
+export component Row inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> description;
+    spacing: 24px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.title;
+            font-size: 13px;
+            font-weight: 600;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        if root.description != "": Text {
+            text: root.description;
+            font-size: 12.5px;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: end;
+            @children
+        }
+    }
+}
+
+export component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.line;
+}
+
+export component Card inherits Rectangle {
+    in property <string> title;
+    background: Theme.card;
+    border-radius: 8px;
+    VerticalLayout {
+        padding: 18px;
+        padding-top: 14px;
+        padding-bottom: 6px;
+        spacing: 8px;
+        Text {
+            text: root.title;
+            font-size: 14px;
+            font-weight: 700;
+            color: Theme.text;
+        }
+        Divider { }
+        VerticalLayout {
+            @children
+        }
+    }
+}
+
+// One group of settings on the Settings page: its name, a line about it, then its cards.
+export component Section inherits VerticalLayout {
+    in property <string> title;
+    in property <string> description;
+    spacing: 10px;
+    padding-top: 10px;
+    padding-bottom: 14px;
+    alignment: start;
+    VerticalLayout {
+        spacing: 3px;
+        padding-bottom: 2px;
+        Text {
+            text: root.title;
+            font-size: 17px;
+            font-weight: 700;
+            color: Theme.text;
+        }
+        Text {
+            text: root.description;
+            font-size: 13px;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+    }
+    @children
+}
+
+// A tick box for picking clips. Reports whether Shift was held, for ticking a range.
+export component Check inherits Rectangle {
+    in property <bool> checked;
+    out property <bool> hovered: touch.has-hover;
+    callback toggled(bool);
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    border-width: root.checked ? 0px : 1.5px;
+    border-color: touch.has-hover ? Theme.text : Theme.faint;
+    background: root.checked ? Theme.accent : transparent;
+    accessible-role: checkbox;
+    accessible-checked: root.checked;
+    Path {
+        visible: root.checked;
+        width: 10px;
+        height: 10px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M4 12.5 L10 18 L20 6";
+        stroke: #1b1b1b;
+        stroke-width: 2.5px;
+        fill: transparent;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                root.toggled(event.modifiers.shift);
+            }
+        }
+    }
+}
+
+export global Glyphs {
+    out property <string> hotkeys: "M3 7 H21 V17 H3 Z M6.5 10.5 H7.5 M9.5 10.5 H10.5 M12.5 10.5 H13.5 M15.5 10.5 H16.5 M8 13.5 H16";
+    out property <string> video: "M3 7 H15 V17 H3 Z M15 10.5 L21 7.5 V16.5 L15 13.5";
+    out property <string> audio: "M4 9.5 H8 L13 5.5 V18.5 L8 14.5 H4 Z M16 9 C17.6 10.6 17.6 13.4 16 15 M18.5 6.5 C21.5 9.5 21.5 14.5 18.5 17.5";
+    out property <string> games: "M7 8 H17 C19.2 8 21 9.8 21 12 V13 C21 14.7 19.7 16 18 16 C17 16 16.2 15.6 15.6 14.9 L14 13 H10 L8.4 14.9 C7.8 15.6 7 16 6 16 C4.3 16 3 14.7 3 13 V12 C3 9.8 4.8 8 7 8 Z M7.5 10.5 V13.5 M6 12 H9 M15.5 11 H16.5 M17.5 13 H18.5";
+    out property <string> clips: "M3 6 H9 L11 8 H21 V19 H3 Z";
+    out property <string> sounds: "M6 16 V11 C6 7.7 8.7 5 12 5 C15.3 5 18 7.7 18 11 V16 L20 18 H4 Z M10 20 C10 21.1 10.9 22 12 22 C13.1 22 14 21.1 14 20";
+    out property <string> general: "M4 6 H13 M17 6 H20 M15 4 V8 M4 12 H7 M11 12 H20 M9 10 V14 M4 18 H15 M19 18 H20 M17 16 V20";
+}
+
+export component InfoRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> warn;
+    spacing: 16px;
+    padding-top: 5px;
+    padding-bottom: 5px;
+    Text {
+        text: root.label;
+        width: 130px;
+        font-size: 13px;
+        color: Theme.muted;
+    }
+    Text {
+        text: root.value;
+        font-size: 13px;
+        color: root.warn ? #e8615a : Theme.text;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+}
+
+export component MenuItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> danger;
+    callback activated();
+    height: 30px;
+    border-radius: 4px;
+    background: touch.has-hover ? Theme.hover : transparent;
+    Text {
+        x: 10px;
+        text: root.text;
+        font-size: 13px;
+        color: root.danger ? #e8615a : Theme.text;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.activated(); }
+    }
+}
+
+component KeyCap inherits Rectangle {
+    in property <string> text;
+    height: 24px;
+    min-width: 24px;
+    border-radius: 5px;
+    background: Palette.foreground.transparentize(90%);
+    border-width: 1px;
+    border-color: Palette.foreground.transparentize(82%);
+    HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+// A hotkey setting: shows the key as key caps; clicked, it listens for the next key or
+// mouse button pressed anywhere (the recorder hears it, as it would in a game).
+export component KeyField inherits Rectangle {
+    in property <[string]> keys;
+    in property <bool> listening;
+    in property <[string]> held;
+    in property <bool> available;
+    callback start();
+    callback cancel();
+
+    min-width: 104px;
+    preferred-width: 150px;
+    max-width: 220px;
+    height: 34px;
+    border-radius: 6px;
+    background: touch.has-hover && root.available ? Theme.selected : Theme.hover;
+    border-width: 1px;
+    border-color: root.listening ? Theme.accent : transparent;
+    opacity: root.available ? 1 : 0.55;
+    accessible-role: button;
+    accessible-label: root.listening ? "Press the new key, or Esc to keep the old one" : "Change the key";
+    accessible-action-default => { touch.clicked(); }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 4px;
+        alignment: center;
+        if root.listening: HorizontalLayout {
+            spacing: 4px;
+            for key in root.held: VerticalLayout {
+                alignment: center;
+                KeyCap { text: key; }
+            }
+            Text {
+                text: root.held.length > 0 ? "+ a key…" : "Press a key…";
+                font-size: 12.5px;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+        }
+        if !root.listening && root.keys.length == 0: Text {
+            text: "None";
+            font-size: 12.5px;
+            color: Theme.faint;
+            vertical-alignment: center;
+        }
+        if !root.listening: HorizontalLayout {
+            spacing: 4px;
+            for key in root.keys: VerticalLayout {
+                alignment: center;
+                KeyCap { text: key; }
+            }
+        }
+    }
+    touch := TouchArea {
+        enabled: root.available;
+        mouse-cursor: pointer;
+        clicked => {
+            if (root.listening) {
+                root.cancel();
+            } else {
+                focus.focus();
+                root.start();
+            }
+        }
+    }
+    // Takes the keyboard while listening, so keys typed don't act on the window; losing
+    // it (Tab, another field) stops listening.
+    focus := FocusScope {
+        enabled: root.listening;
+        key-pressed(event) => { accept }
+        changed has-focus => {
+            if (!self.has-focus && root.listening) {
+                root.cancel();
+            }
+        }
+    }
+}

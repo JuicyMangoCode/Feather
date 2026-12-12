@@ -1,0 +1,45 @@
+# What cargo-deny checks on every push: https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+# Feather only ships for 64-bit Windows, so only what that build pulls in is judged.
+targets = ["x86_64-pc-windows-msvc"]
+all-features = false
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+# Every license here lets Feather ship as a closed or open binary with attribution,
+# which THIRD-PARTY-LICENSES.html in each release provides.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "Zlib",
+    # Slint, the UI toolkit, under its royalty-free license for desktop apps. It asks for
+    # the attribution shown on the About tab.
+    "LicenseRef-Slint-Royalty-free-2.0",
+]
+
+# Feather's own crates are GPL-3.0-or-later and never go to crates.io; this list is about
+# what they depend on.
+[licenses.private]
+ignore = true
+
+[bans]
+# Two versions of a crate cost build time and size, not correctness. Mostly they come
+# from the UI toolkit's own tree, so they are reported rather than refused.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

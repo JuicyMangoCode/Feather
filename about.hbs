@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Feather: third-party licenses</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+  pre { white-space: pre-wrap; background: #f4f4f4; padding: 1rem; border-radius: 6px; }
+  h2 { margin-top: 2.5rem; }
+</style>
+</head>
+<body>
+<h1>Third-party licenses</h1>
+<p>Feather is built with the open-source software listed here. Each license is followed
+by the packages that use it.</p>
+<p>The window is built with <a href="https://slint.dev">Slint</a>, used under the
+<a href="https://github.com/slint-ui/slint/blob/master/LICENSES/LicenseRef-Slint-Royalty-free-2.0.md">Slint
+Royalty-free Desktop, Mobile, and Web Applications License 2.0</a>. Its attribution is on
+Feather's About tab.</p>
+<ul>
+{{#each overview}}
+  <li><a href="#{{id}}">{{name}}</a> ({{count}})</li>
+{{/each}}
+</ul>
+{{#each licenses}}
+<h2 id="{{id}}">{{name}}</h2>
+<ul>
+{{#each used_by}}
+  <li><a href="{{#if crate.repository}}{{crate.repository}}{{else}}https://crates.io/crates/{{crate.name}}{{/if}}">{{crate.name}} {{crate.version}}</a></li>
+{{/each}}
+</ul>
+<pre>{{text}}</pre>
+{{/each}}
+</body>
+</html>

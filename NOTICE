@@ -1,0 +1,34 @@
+Feather
+Copyright (C) 2026 JuicyMangoCode
+
+Feather is licensed under the GNU General Public License, version 3 or (at
+your option) any later version. The full text is in the LICENSE file.
+
+
+Additional terms
+
+As permitted by section 7 of the GNU General Public License, version 3, the
+copyright holder supplements that license with the terms below. They apply to
+every file in this repository that refers to this notice.
+
+1. Attribution (section 7(b)).
+
+   A work that contains code from Feather, modified or not, must preserve the
+   following notice in its Appropriate Legal Notices:
+
+       Based on Feather by JuicyMangoCode
+       https://github.com/JuicyMangoCode/Feather
+
+   If the work has an interactive user interface, the notice must appear where
+   that interface displays its Appropriate Legal Notices, for example an About
+   screen. Feather itself does this with the copyright notice on its About tab.
+
+2. Origin and modified versions (section 7(c)).
+
+   The origin of this material must not be misrepresented. A modified version
+   must be marked in a reasonable way as different from the original, so that
+   it is not taken for the original Feather.
+
+These terms are part of the conditions under which Feather may be copied,
+modified and conveyed. Nothing in them limits the permissions the GNU General
+Public License grants.

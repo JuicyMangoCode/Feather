@@ -1,0 +1,409 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 JuicyMangoCode
+// Additional terms under section 7 of the GPL apply. See the NOTICE file.
+
+// The trim editor: a player, and the clip's frames on a timeline whose two ends you drag
+// to pick what to keep. Everything here is display and dragging; the decisions (limits,
+// seeking, saving) are callbacks handled in Rust.
+
+import { Button, Palette } from "std-widgets.slint";
+
+// A mark on the time ruler: where (0 to 1 along the clip), whether it's a major mark,
+// and its label (empty for minor marks).
+export struct TickRow {
+    at: float,
+    major: bool,
+    label: string,
+}
+
+// Space either side of the frame strip, so the grab tabs fit outside it.
+global Metrics {
+    out property <length> pad: 18px;
+    out property <length> ruler: 34px;
+    out property <length> track: 50px;
+    out property <length> tab: 15px;
+    out property <length> marks: 16px;
+}
+
+// The colour of bookmarks, apart from the yellow playhead and the white range.
+global MarkColors {
+    out property <color> mark: #5ec8f2;
+    out property <color> hover: #a6e3fa;
+}
+
+// A grab tab on one end of the kept range. Reports how far it was dragged since the last
+// report, and when it was let go.
+component Tab inherits Rectangle {
+    in property <bool> end;
+    in property <bool> enabled: true;
+    callback dragged(length);
+    callback let-go();
+    width: Metrics.tab;
+    height: Metrics.track;
+    background: touch.pressed || touch.has-hover ? #ffffff : #e9e9ec;
+    border-top-left-radius: root.end ? 0px : 7px;
+    border-bottom-left-radius: root.end ? 0px : 7px;
+    border-top-right-radius: root.end ? 7px : 0px;
+    border-bottom-right-radius: root.end ? 7px : 0px;
+    Rectangle {
+        x: root.end ? 5px : parent.width - 7px;
+        width: 2px;
+        height: 12px;
+        border-radius: 1px;
+        background: #3a3a40;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: col-resize;
+        moved => {
+            if (self.pressed) {
+                root.dragged(self.mouse-x - self.pressed-x);
+            }
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.up) {
+                root.let-go();
+            }
+        }
+    }
+}
+
+export component TrimEditor inherits FocusScope {
+    in property <string> title;
+    in property <float> length: 1;
+    in-out property <float> start;
+    in-out property <float> end: 1;
+    in property <[image]> strip;
+    in property <[TickRow]> ticks;
+    in property <image> frame;
+    in property <bool> playing;
+    in property <float> position;
+    in property <string> clock;
+    in property <string> summary;
+    in property <bool> busy;
+    in property <string> status;
+    in property <bool> status-error;
+    // Bookmarks, in seconds, and whether the playhead is on one (the button then removes
+    // it rather than adding another).
+    in property <[float]> marks;
+    in property <bool> on-mark;
+
+    // An end of the range dragged to this many seconds (true: the end one), and let go.
+    callback handle-moved(bool, float);
+    callback handle-released(bool);
+    callback toggle-play();
+    // Jump to this many seconds; a scrub is a run of these between start and end.
+    callback seek(float);
+    callback scrub-start();
+    callback scrub-end();
+    callback toggle-mark();
+    callback save-copy();
+    callback save-replace();
+    callback close();
+    // Where the player box is in the window (logical pixels), reported as it moves. Video
+    // is drawn there by Windows, straight over the box.
+    callback video-area(length, length, length, length);
+    out property <length> video-x: player.absolute-position.x;
+    out property <length> video-y: player.absolute-position.y;
+    out property <length> video-width: player.width;
+    out property <length> video-height: player.height;
+    // `changed` only fires on a change, not for the first layout, so report once on
+    // opening too; otherwise the video has nowhere to go until the window is resized.
+    init => { root.report-video-area(); }
+    changed video-x => { root.report-video-area(); }
+    changed video-y => { root.report-video-area(); }
+    changed video-width => { root.report-video-area(); }
+    changed video-height => { root.report-video-area(); }
+    function report-video-area() {
+        root.video-area(root.video-x, root.video-y, root.video-width, root.video-height);
+    }
+
+    key-pressed(event) => {
+        if (event.text == " " && !root.busy) {
+            root.toggle-play();
+            return accept;
+        }
+        if ((event.text == "b" || event.text == "B") && !root.busy) {
+            root.toggle-mark();
+            return accept;
+        }
+        reject
+    }
+
+    VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: "Back to clips";
+                enabled: !root.busy;
+                clicked => { root.close(); }
+            }
+            Text {
+                text: root.title;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+
+        // The player takes whatever height is left, so the timeline and buttons below
+        // always fit, however small the window.
+        player := Rectangle {
+            vertical-stretch: 1;
+            min-height: 90px;
+            background: black;
+            border-radius: 6px;
+            clip: true;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.frame;
+                image-fit: contain;
+            }
+            TouchArea {
+                clicked => {
+                    root.focus();
+                    root.toggle-play();
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 10px;
+            Button {
+                text: root.playing ? "Pause" : "Play";
+                enabled: !root.busy;
+                clicked => {
+                    root.focus();
+                    root.toggle-play();
+                }
+            }
+            Text {
+                text: root.clock;
+                vertical-alignment: center;
+                color: Palette.foreground.transparentize(25%);
+            }
+            Button {
+                text: root.on-mark ? "Remove bookmark" : "Bookmark";
+                enabled: !root.busy;
+                clicked => {
+                    root.focus();
+                    root.toggle-mark();
+                }
+            }
+        }
+
+        timeline := Rectangle {
+            property <length> track-width: self.width - 2 * Metrics.pad;
+            property <length> start-x: Metrics.pad + self.track-width * clamp(root.start / root.length, 0, 1);
+            property <length> end-x: Metrics.pad + self.track-width * clamp(root.end / root.length, 0, 1);
+            property <length> play-x: Metrics.pad + self.track-width * clamp(root.position / root.length, 0, 1);
+            height: Metrics.ruler + Metrics.track + Metrics.marks + 2px;
+
+            function seek-at(x: length) {
+                root.seek(clamp((x - Metrics.pad) / self.track-width, 0, 1) * root.length);
+            }
+
+            for tick in root.ticks: Rectangle {
+                x: Metrics.pad + timeline.track-width * tick.at;
+                y: tick.major ? 18px : 23px;
+                width: 1px;
+                height: tick.major ? 10px : 5px;
+                background: Palette.foreground.transparentize(55%);
+            }
+            for tick in root.ticks: Text {
+                x: clamp(Metrics.pad + timeline.track-width * tick.at - 30px, 0px, timeline.width - 60px);
+                y: 0px;
+                width: 60px;
+                horizontal-alignment: center;
+                text: tick.label;
+                font-size: 11px;
+                color: Palette.foreground.transparentize(40%);
+            }
+            TouchArea {
+                y: 0px;
+                height: Metrics.ruler;
+                enabled: !root.busy;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) {
+                        root.focus();
+                        root.scrub-start();
+                        timeline.seek-at(self.mouse-x);
+                    } else if (event.kind == PointerEventKind.up) {
+                        root.scrub-end();
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        timeline.seek-at(self.mouse-x);
+                    }
+                }
+            }
+
+            Rectangle {
+                x: Metrics.pad;
+                y: Metrics.ruler;
+                width: timeline.track-width;
+                height: Metrics.track;
+                border-radius: 3px;
+                clip: true;
+                background: Palette.foreground.transparentize(92%);
+                HorizontalLayout {
+                    for picture in root.strip: Image {
+                        source: picture;
+                        image-fit: cover;
+                        horizontal-stretch: 1;
+                    }
+                }
+                Rectangle {
+                    x: 0px;
+                    width: timeline.start-x - Metrics.pad;
+                    background: #000000b0;
+                }
+                Rectangle {
+                    x: timeline.end-x - Metrics.pad;
+                    width: parent.width - self.x;
+                    background: #000000b0;
+                }
+                TouchArea {
+                    enabled: !root.busy;
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.down) {
+                            root.focus();
+                            root.scrub-start();
+                            timeline.seek-at(self.mouse-x + Metrics.pad);
+                        } else if (event.kind == PointerEventKind.up) {
+                            root.scrub-end();
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            timeline.seek-at(self.mouse-x + Metrics.pad);
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                x: timeline.start-x;
+                y: Metrics.ruler;
+                width: max(timeline.end-x - timeline.start-x, 2px);
+                height: Metrics.track;
+                border-width: 2px;
+                border-color: #e9e9ec;
+            }
+
+            // Bookmarks: a thin line through the frames and a dot under them, which jumps
+            // to it.
+            for at in root.marks: Rectangle {
+                x: Metrics.pad + timeline.track-width * clamp(at / root.length, 0, 1) - 1px;
+                y: Metrics.ruler;
+                width: 2px;
+                height: Metrics.track;
+                background: MarkColors.mark.transparentize(25%);
+            }
+            for at in root.marks: Rectangle {
+                x: Metrics.pad + timeline.track-width * clamp(at / root.length, 0, 1) - self.width / 2;
+                y: Metrics.ruler + Metrics.track + (Metrics.marks - self.height) / 2 + 1px;
+                width: dot.has-hover ? 12px : 9px;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: dot.has-hover ? MarkColors.hover : MarkColors.mark;
+                accessible-role: button;
+                accessible-label: "Bookmark";
+                accessible-action-default => { root.seek(at); }
+                dot := TouchArea {
+                    enabled: !root.busy;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.focus();
+                        root.seek(at);
+                    }
+                }
+            }
+
+            // The playhead: a pin on the ruler and a line down through the frames.
+            Rectangle {
+                x: timeline.play-x - 1px;
+                y: Metrics.ruler - 4px;
+                width: 2px;
+                height: Metrics.track + 4px;
+                background: #e8b931;
+            }
+            Rectangle {
+                x: timeline.play-x - 6px;
+                y: Metrics.ruler - 14px;
+                width: 12px;
+                height: 12px;
+                border-radius: 3px;
+                background: pin.pressed ? #f3d57a : #e8b931;
+                pin := TouchArea {
+                    enabled: !root.busy;
+                    mouse-cursor: grab;
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.down) {
+                            root.focus();
+                            root.scrub-start();
+                        } else if (event.kind == PointerEventKind.up) {
+                            root.scrub-end();
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            root.seek(root.position + (self.mouse-x - self.pressed-x) / timeline.track-width * root.length);
+                        }
+                    }
+                }
+            }
+
+            Tab {
+                end: false;
+                enabled: !root.busy;
+                x: timeline.start-x - Metrics.tab;
+                y: Metrics.ruler;
+                dragged(delta) => {
+                    root.handle-moved(false, root.start + delta / timeline.track-width * root.length);
+                }
+                let-go => { root.handle-released(false); }
+            }
+            Tab {
+                end: true;
+                enabled: !root.busy;
+                x: timeline.end-x;
+                y: Metrics.ruler;
+                dragged(delta) => {
+                    root.handle-moved(true, root.end + delta / timeline.track-width * root.length);
+                }
+                let-go => { root.handle-released(true); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.summary;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+                color: Palette.foreground.transparentize(25%);
+            }
+            Button {
+                text: "Save as a new clip";
+                primary: true;
+                enabled: !root.busy;
+                clicked => { root.save-copy(); }
+            }
+            Button {
+                text: "Replace the original";
+                enabled: !root.busy;
+                clicked => { root.save-replace(); }
+            }
+        }
+        if root.status != "": Text {
+            text: root.status;
+            color: root.status-error ? #e8615a : Palette.foreground.transparentize(25%);
+            wrap: word-wrap;
+        }
+    }
+}

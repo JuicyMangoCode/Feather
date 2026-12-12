@@ -1,0 +1,54 @@
+name: release
+
+# Pushing a tag like v0.1.0 builds Feather and drafts a release with the download
+# attached. The draft is published by hand once the notes read well.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Check the tag matches Cargo.toml
+        shell: pwsh
+        run: |
+          $version = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).packages |
+            Where-Object name -eq feather | Select-Object -ExpandProperty version
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            throw "the tag is ${{ github.ref_name }} but Cargo.toml says $version"
+          }
+
+      - run: cargo build --release --locked
+
+      - name: Collect the licenses of everything built in
+        run: |
+          cargo install --locked cargo-about --features cli
+          cargo about generate --locked -o THIRD-PARTY-LICENSES.html about.hbs
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "feather-${{ github.ref_name }}-windows-x64"
+          New-Item -ItemType Directory $name | Out-Null
+          Copy-Item target/release/feather.exe, target/release/featherctl.exe, README.md, CHANGELOG.md, LICENSE, NOTICE, THIRD-PARTY-LICENSES.html $name
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          $hash = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Out-File "$name.zip.sha256" -Encoding ascii -NoNewline
+
+      - name: Draft the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $name = "feather-${{ github.ref_name }}-windows-x64"
+          gh release create "${{ github.ref_name }}" "$name.zip" "$name.zip.sha256" --draft --generate-notes --title "Feather ${{ github.ref_name }}"

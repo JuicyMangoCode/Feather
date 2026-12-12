@@ -1,0 +1,33 @@
+[package]
+name = "feather"
+description = "A lean game clip recorder for Windows: hardware encoding into a rolling buffer, clips on a hotkey."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish.workspace = true
+
+[dependencies]
+feather-core.workspace = true
+anyhow.workspace = true
+crossbeam-channel.workspace = true
+getrandom.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+feather-win.workspace = true
+# The window, opened by `feather.exe --window`.
+feather-ui.workspace = true
+
+[lints]
+workspace = true
+
+[build-dependencies]
+embed-resource = "3.0.12"

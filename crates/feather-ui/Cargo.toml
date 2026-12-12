@@ -1,0 +1,32 @@
+[package]
+name = "feather-ui"
+description = "Settings and clips window for the Feather recorder, opened as `feather.exe --window`."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+feather-core.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+feather-win.workspace = true
+# Software renderer: a small, mostly static window needs no GPU context, and this keeps
+# the UI free of OpenGL driver issues. Built with Slint's royalty-free license, which asks
+# for the attribution shown on the About tab.
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "raw-window-handle-06"] }
+# The window's handle, for putting the trim player's video straight on it.
+raw-window-handle = "0.6.2"
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[lints]
+workspace = true

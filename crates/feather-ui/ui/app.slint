@@ -1,0 +1,1435 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 JuicyMangoCode
+// Additional terms under section 7 of the GPL apply. See the NOTICE file.
+
+// The Feather window: status, clips, settings, about.
+// Everything here is display; every action is a callback handled in Rust.
+
+import {
+    AboutSlint, Button, CheckBox, ComboBox, LineEdit, ListView, Palette, ScrollView,
+    TextEdit, HorizontalBox, VerticalBox,
+} from "std-widgets.slint";
+import { TickRow, TrimEditor } from "trim.slint";
+import { NavBar, NavHint } from "nav.slint";
+import { Card, Check, Divider, InfoRow, KeyField, MenuItem, Row, Section, Theme, Toggle } from "settings.slint";
+
+export { TickRow }
+
+export struct WindowRow {
+    exe: string,
+    title: string,
+    status: string,
+    recorded: bool,
+    can-add: bool,
+    can-never: bool,
+}
+
+export struct ClipRow {
+    name: string,
+    size: string,
+    age: string,
+    path: string,
+    favorite: bool,
+    marks: string,
+    thumb: image,
+    selected: bool,
+    heading: string,
+    recording: bool,
+}
+
+component Label inherits Text {
+    color: Palette.foreground.transparentize(35%);
+    vertical-alignment: center;
+}
+
+component Value inherits Text {
+    vertical-alignment: center;
+    wrap: word-wrap;
+}
+
+// A typed whole number. Not a SpinBox: those change value when the mouse wheel passes
+// over them, so scrolling the Settings page would quietly edit it.
+component NumberField inherits LineEdit {
+    input-type: number;
+    horizontal-alignment: right;
+}
+
+component TabTitle inherits Text {
+    font-size: 20px;
+    font-weight: 600;
+    vertical-alignment: center;
+}
+
+// The less common things to do with one clip, in a small menu.
+component ClipMenu inherits Rectangle {
+    callback show();
+    callback trim();
+    callback rename();
+    callback delete();
+    in property <bool> with-trim;
+    background: Palette.alternate-background;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.line;
+    drop-shadow-blur: 12px;
+    drop-shadow-color: #00000060;
+    VerticalLayout {
+        padding: 4px;
+        if root.with-trim: MenuItem {
+            text: "Trim";
+            activated => { root.trim(); }
+        }
+        MenuItem {
+            text: "Show in folder";
+            activated => { root.show(); }
+        }
+        MenuItem {
+            text: "Rename";
+            activated => { root.rename(); }
+        }
+        MenuItem {
+            text: "Delete";
+            danger: true;
+            activated => { root.delete(); }
+        }
+    }
+}
+
+component Dot inherits Rectangle {
+    in property <bool> on;
+    width: 12px;
+    height: 12px;
+    border-radius: self.width / 2;
+    background: on ? #e53935 : transparent;
+    border-width: on ? 0px : 2px;
+    border-color: Palette.foreground.transparentize(55%);
+}
+
+export component AppWindow inherits Window {
+    title: "Feather";
+    icon: @image-url("feather.png");
+    preferred-width: 980px;
+    preferred-height: 620px;
+    min-width: 620px;
+    min-height: 500px;
+
+    in property <bool> connected;
+    in property <bool> recording;
+    in property <string> headline: "Connecting…";
+    in property <string> encoder;
+    in property <string> resolution;
+    in property <string> buffered;
+    in property <string> buffer;
+    in property <bool> buffer-warn;
+    in property <string> audio;
+    in property <string> hotkey;
+    in property <string> record-hotkey;
+    in property <string> bookmark-hotkey;
+    in property <string> screenshot-hotkey;
+    in property <[ClipRow]> recent-clips;
+    in property <bool> long-recording;
+    in property <string> long-recording-text;
+    in property <string> clips-dir;
+    in property <string> disk-free;
+    in property <bool> disk-low;
+    // Start with Windows takes effect at once; it is not part of the Apply form.
+    in property <bool> start-with-windows;
+    in property <string> start-note;
+
+    in property <[ClipRow]> clips;
+    in property <string> clips-summary;
+    // Every clip, whatever the list is filtered to; shown beside Clips in the sidebar.
+    in property <int> clips-count;
+    // The toolbar: what is searched for, which clips are shown and in what order, and
+    // whether they are laid out as a grid.
+    in-out property <string> clips-search;
+    in-out property <string> clips-kind;
+    in property <[string]> clips-kinds;
+    in-out property <string> clips-game;
+    in property <[string]> clips-games;
+    in-out property <string> clips-sort;
+    in property <[string]> clips-sorts;
+    in-out property <bool> clips-grid;
+    callback clips-grid-changed(bool);
+    // Clips ticked for a bulk action, and whether deleting them is waiting for a yes.
+    in property <int> selection-count;
+    in property <string> selection-summary;
+    property <bool> bulk-confirm;
+    changed selection-count => {
+        if root.selection-count == 0 {
+            root.bulk-confirm = false;
+        }
+    }
+    // A clip ticked or unticked; true with Shift held, which ticks the range.
+    callback select-clip(string, bool);
+    callback select-all-clips();
+    callback clear-selection();
+    callback favorite-selected();
+    callback delete-selected();
+    callback open-selected();
+    callback rename-selected();
+    // The clip being renamed (empty: no rename bar), what is typed, and why it was refused.
+    in-out property <string> rename-path;
+    in-out property <string> rename-text;
+    in property <string> rename-error;
+    // The trim panel: the clip (empty: closed), its length and the kept range in seconds,
+    // frames across the clip, the frames at each end, and how the save is going.
+    in-out property <string> trim-path;
+    in property <string> trim-title;
+    in property <float> trim-length: 1;
+    in-out property <float> trim-start;
+    in-out property <float> trim-end: 1;
+    in property <string> trim-summary;
+    in property <[image]> trim-strip;
+    in property <[TickRow]> trim-ticks;
+    // Where the player box is (logical pixels in the window), and which tab is showing.
+    in-out property <length> trim-video-x;
+    in-out property <length> trim-video-y;
+    in-out property <length> trim-video-width;
+    in-out property <length> trim-video-height;
+    in-out property <int> tab;
+    in-out property <bool> nav-folded;
+    callback nav-fold-changed(bool);
+    // The player: the current frame, whether it's playing, where it is (seconds) and the
+    // time shown under it.
+    in property <image> trim-frame;
+    in property <bool> trim-playing;
+    in property <float> trim-position;
+    in property <string> trim-clock;
+    in property <bool> trim-busy;
+    in property <string> trim-status;
+    in property <bool> trim-status-error;
+    in property <[float]> trim-marks;
+    in property <bool> trim-on-mark;
+
+    in property <[string]> codecs;
+    // Hotkey settings as key caps, and picking a new key: which field is listening
+    // (0 clip, 1 record, 2 bookmark, 3 screenshot, -1 none) and the modifiers held so far.
+    in property <[string]> clip-caps;
+    in property <[string]> record-caps;
+    in property <[string]> bookmark-caps;
+    in property <[string]> screenshot-caps;
+    in property <int> key-capturing: -1;
+    in property <[string]> key-held;
+    in property <string> key-note;
+    in property <bool> key-note-error;
+    callback key-capture-start(int);
+    callback key-capture-cancel();
+    in property <[string]> audio-bitrates;
+    in-out property <string> s-fps;
+    in-out property <string> s-bitrate;
+    in-out property <string> s-codec;
+    in-out property <string> s-encoder;
+    in property <[string]> encoders;
+    // What the encoder setting comes to on this PC; empty when the graphics card encodes.
+    in property <string> encoder-note;
+    in-out property <string> s-clip-seconds;
+    in-out property <string> s-buffer-seconds;
+    in-out property <string> s-buffer-memory;
+    in-out property <string> s-buffer-storage;
+    in property <[string]> storages;
+    in-out property <string> s-hotkey;
+    in-out property <string> s-record-hotkey;
+    in-out property <string> s-bookmark-hotkey;
+    in-out property <string> s-screenshot-hotkey;
+    in-out property <string> s-resolution;
+    in property <[string]> resolutions;
+    // Which preset the resolution, frame rate and bitrate add up to; 4 is none of them.
+    property <int> quality: root.s-resolution == "480p" && root.s-fps == "30" && root.s-bitrate == "4" ? 0
+        : root.s-resolution == "720p" && root.s-fps == "60" && root.s-bitrate == "8" ? 1
+        : root.s-resolution == "1080p" && root.s-fps == "60" && root.s-bitrate == "12" ? 2
+        : root.s-resolution == "Same as game" && root.s-fps == "60" && root.s-bitrate == "15" ? 3
+        : 4;
+    // The menu drops its binding once it is used, so it is kept in step by hand.
+    changed quality => { quality-box.current-index = root.quality; }
+    function use-quality(index: int) {
+        if index == 0 {
+            root.s-resolution = "480p"; root.s-fps = "30"; root.s-bitrate = "4";
+        } else if index == 1 {
+            root.s-resolution = "720p"; root.s-fps = "60"; root.s-bitrate = "8";
+        } else if index == 2 {
+            root.s-resolution = "1080p"; root.s-fps = "60"; root.s-bitrate = "12";
+        } else if index == 3 {
+            root.s-resolution = "Same as game"; root.s-fps = "60"; root.s-bitrate = "15";
+        }
+    }
+    in-out property <bool> s-auto-record;
+    in-out property <bool> s-desktop-audio;
+    in-out property <bool> s-microphone;
+    in-out property <bool> s-save-sound;
+    in-out property <bool> s-game-notices;
+    in-out property <bool> s-screenshot-clipboard;
+    in-out property <string> s-sound-volume;
+    in-out property <string> s-custom-sound;
+    in-out property <string> s-audio-bitrate;
+    in-out property <bool> s-capture-cursor;
+    in-out property <string> s-games;
+    in-out property <bool> s-auto-detect;
+    in-out property <string> s-never;
+    // The two lists of the Games tab, and a name typed there to add.
+    in property <[string]> always-games;
+    in property <[string]> never-games;
+    in-out property <string> add-game-text;
+    callback remove-game(string);
+    callback remove-never(string);
+    in property <[WindowRow]> windows;
+    in property <string> windows-message;
+    in property <string> why;
+    in-out property <string> s-clips-folder;
+    in property <bool> settings-loaded;
+    in-out property <bool> settings-dirty;
+    // Settings is one page; the sidebar lists its parts and jumps to them. The part on
+    // show is the last one whose top has passed a little below the top of the view.
+    property <length> settings-at: -settings-scroll.content-y + 90px;
+    property <int> settings-part: settings-scroll.content-y <= settings-scroll.visible-height - settings-scroll.content-height + 2px ? 5
+        : root.settings-at >= s5.y ? 5 : root.settings-at >= s4.y ? 4 : root.settings-at >= s3.y ? 3
+        : root.settings-at >= s2.y ? 2 : root.settings-at >= s1.y ? 1 : 0;
+    public function settings-jump(part: int) {
+        settings-scroll.content-y = -max(0px, min(
+            part == 0 ? 0px : part == 1 ? s1.y : part == 2 ? s2.y : part == 3 ? s3.y : part == 4 ? s4.y : s5.y,
+            settings-scroll.content-height - settings-scroll.visible-height));
+    }
+    // A setting was changed in the form: it now waits for Apply, and an old message goes.
+    function settings-edited() {
+        root.settings-dirty = true;
+        root.settings-message = "";
+        root.settings-error = false;
+    }
+    in-out property <string> settings-message;
+    in-out property <bool> settings-error;
+
+    in property <string> notice;
+    in property <bool> notice-error;
+    in property <string> version;
+
+    callback save-clip();
+    callback toggle-recording();
+    callback open-clips-folder();
+    callback open-logs-folder();
+    callback open-source-page();
+    callback start-recorder();
+    callback refresh-clips();
+    callback filter-changed();
+    callback toggle-favorite(string);
+    callback start-rename(string);
+    callback confirm-rename();
+    callback cancel-rename();
+    callback delete-clip(string);
+    callback start-trim(string);
+    // An end of the kept range dragged to this many seconds (true: the end one), and
+    // when it was let go.
+    callback trim-handle-moved(bool, float);
+    callback trim-handle-released(bool);
+    callback confirm-trim(bool);
+    callback cancel-trim();
+    callback trim-toggle-play();
+    callback trim-toggle-mark();
+    // Jump to this many seconds; a scrub is a run of these between start and end.
+    callback trim-seek(float);
+    callback trim-scrub-start();
+    callback trim-scrub-end();
+    // The player box moved or the tab changed: put the video where it now belongs.
+    callback trim-video-moved();
+    changed tab => { root.trim-video-moved(); }
+    callback play-clip(string);
+    callback show-clip(string);
+    callback apply-settings();
+    callback revert-settings();
+    callback quit-recorder();
+    callback set-start-with-windows(bool);
+    callback refresh-windows();
+    callback add-game(string);
+    callback never-record(string);
+
+    // Placed, not sized from its contents: whether the sidebar has room depends on the
+    // window's width, so the window's size mustn't depend on the sidebar. The minimum
+    // size above is what keeps every page usable.
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        nav := NavBar {
+            page <=> root.tab;
+            folded-by-choice: root.nav-folded;
+            // Below this the pages need every bit of the width; the rail is enough to
+            // find your way.
+            room: root.width >= 860px;
+            clips-badge: root.clips-count > 0 ? "\{root.clips-count}" : "";
+            state: root.headline;
+            recording: root.recording;
+            connected: root.connected;
+            settings-parts: ["Hotkeys", "Video", "Audio", "Games", "Clips and buffer", "Sounds and startup"];
+            settings-part: root.settings-part;
+            settings-jump(part) => { root.settings-jump(part); }
+            fold-changed(folded) => {
+                root.nav-folded = folded;
+                root.nav-fold-changed(folded);
+            }
+        }
+        VerticalLayout {
+            padding: 8px;
+            padding-left: 12px;
+            spacing: 6px;
+            // The pages, one shown at a time. All stay alive (and keep their scroll and
+            // half-typed text) while another is showing.
+            Rectangle {
+                vertical-stretch: 1;
+                Rectangle {
+                    visible: root.tab == 0;
+                    ScrollView {
+                        VerticalBox {
+                            alignment: start;
+                            HorizontalBox {
+                                padding-left: 0px;
+                                alignment: start;
+                                Dot { on: root.recording; y: (parent.height - self.height) / 2; }
+                                TabTitle { text: root.headline; }
+                            }
+                            if !root.connected: VerticalBox {
+                                padding-left: 0px;
+                                Value {
+                                    text: "The recorder is not running. Start it here or from the Feather shortcut; it then lives in the system tray.";
+                                }
+                                HorizontalBox {
+                                    padding-left: 0px;
+                                    alignment: start;
+                                    Button {
+                                        text: "Start recorder";
+                                        primary: true;
+                                        clicked => { root.start-recorder(); }
+                                    }
+                                }
+                            }
+                            if root.connected: HorizontalBox {
+                                padding-left: 0px;
+                                alignment: start;
+                                Button {
+                                    text: "Save clip now";
+                                    primary: true;
+                                    enabled: root.recording;
+                                    clicked => { root.save-clip(); }
+                                }
+                                Button {
+                                    text: root.long-recording ? "Stop recording" : "Record until stopped";
+                                    enabled: root.recording || root.long-recording;
+                                    clicked => { root.toggle-recording(); }
+                                }
+                                Button {
+                                    text: "Open clips folder";
+                                    clicked => { root.open-clips-folder(); }
+                                }
+                                Button {
+                                    text: "Quit recorder";
+                                    clicked => { root.quit-recorder(); }
+                                }
+                            }
+                            if root.connected: Card {
+                                title: "Right now";
+                                if root.why != "": InfoRow { label: "Recorded because"; value: root.why; }
+                                InfoRow { label: "Clip length"; value: root.buffered; }
+                                if root.buffer != "": InfoRow { label: "Buffer"; value: root.buffer; warn: root.buffer-warn; }
+                                if root.long-recording: InfoRow { label: "Recording"; value: root.long-recording-text; }
+                                InfoRow { label: "Encoder"; value: root.encoder; }
+                                InfoRow { label: "Resolution"; value: root.resolution; }
+                                InfoRow { label: "Audio"; value: root.audio; }
+                                InfoRow { label: "Free space"; value: root.disk-free; warn: root.disk-low; }
+                                Rectangle { height: 6px; }
+                            }
+                            if root.connected: Card {
+                                title: "Hotkeys";
+                                InfoRow { label: "Save a clip"; value: root.hotkey; }
+                                InfoRow { label: "Record"; value: root.record-hotkey; }
+                                InfoRow { label: "Bookmark"; value: root.bookmark-hotkey != "" ? root.bookmark-hotkey : "Off"; }
+                                InfoRow { label: "Screenshot"; value: root.screenshot-hotkey != "" ? root.screenshot-hotkey : "Off"; }
+                                Rectangle { height: 6px; }
+                            }
+                            if root.recent-clips.length > 0: Card {
+                                title: "Latest clips";
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    padding-top: 6px;
+                                    padding-bottom: 12px;
+                                    alignment: start;
+                                    for clip in root.recent-clips: VerticalLayout {
+                                        width: 168px;
+                                        spacing: 4px;
+                                        Rectangle {
+                                            height: 94px;
+                                            border-radius: 6px;
+                                            clip: true;
+                                            background: Palette.foreground.transparentize(92%);
+                                            Image {
+                                                width: parent.width;
+                                                height: parent.height;
+                                                source: clip.thumb;
+                                                image-fit: cover;
+                                            }
+                                            TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.play-clip(clip.path); }
+                                            }
+                                        }
+                                        Text {
+                                            text: clip.name;
+                                            font-size: 12px;
+                                            overflow: elide;
+                                            wrap: no-wrap;
+                                        }
+                                        Text {
+                                            text: clip.size + "  ·  " + clip.age;
+                                            font-size: 11.5px;
+                                            color: Theme.muted;
+                                            overflow: elide;
+                                            wrap: no-wrap;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    visible: root.tab == 1;
+                    if root.trim-path != "": VerticalBox {
+                        TrimEditor {
+                            title: root.trim-title;
+                            length: root.trim-length;
+                            start <=> root.trim-start;
+                            end <=> root.trim-end;
+                            strip: root.trim-strip;
+                            ticks: root.trim-ticks;
+                            frame: root.trim-frame;
+                            playing: root.trim-playing;
+                            position: root.trim-position;
+                            clock: root.trim-clock;
+                            summary: root.trim-summary;
+                            busy: root.trim-busy;
+                            status: root.trim-status;
+                            status-error: root.trim-status-error;
+                            marks: root.trim-marks;
+                            on-mark: root.trim-on-mark;
+                            toggle-mark => { root.trim-toggle-mark(); }
+                            handle-moved(end, seconds) => { root.trim-handle-moved(end, seconds); }
+                            handle-released(end) => { root.trim-handle-released(end); }
+                            toggle-play => { root.trim-toggle-play(); }
+                            seek(seconds) => { root.trim-seek(seconds); }
+                            scrub-start => { root.trim-scrub-start(); }
+                            scrub-end => { root.trim-scrub-end(); }
+                            save-copy => { root.confirm-trim(false); }
+                            save-replace => { root.confirm-trim(true); }
+                            close => { root.cancel-trim(); }
+                            video-area(x, y, width, height) => {
+                                root.trim-video-x = x;
+                                root.trim-video-y = y;
+                                root.trim-video-width = width;
+                                root.trim-video-height = height;
+                                root.trim-video-moved();
+                            }
+                            init => { self.focus(); }
+                        }
+                    }
+                    if root.trim-path == "": clips-keys := FocusScope {
+                        key-pressed(event) => {
+                            if event.text == Key.Delete && root.selection-count > 0 {
+                                root.bulk-confirm = true;
+                                return accept;
+                            }
+                            if event.text == "a" && event.modifiers.control {
+                                root.select-all-clips();
+                                return accept;
+                            }
+                            if event.text == Key.Escape && root.selection-count > 0 {
+                                root.clear-selection();
+                                return accept;
+                            }
+                            if event.text == Key.F2 && root.selection-count == 1 {
+                                root.rename-selected();
+                                return accept;
+                            }
+                            if event.text == Key.Return && root.selection-count == 1 {
+                                root.open-selected();
+                                return accept;
+                            }
+                            reject
+                        }
+                        VerticalBox {
+                            HorizontalBox {
+                                padding-left: 0px;
+                                TabTitle { text: "Clips"; }
+                                Label {
+                                    text: root.clips-summary;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                Button {
+                                    text: "Refresh";
+                                    clicked => { root.refresh-clips(); }
+                                }
+                                Button {
+                                    text: "Open folder";
+                                    clicked => { root.open-clips-folder(); }
+                                }
+                            }
+                            HorizontalBox {
+                                padding-left: 0px;
+                                LineEdit {
+                                    placeholder-text: "Search clips";
+                                    text <=> root.clips-search;
+                                    horizontal-stretch: 1;
+                                    min-width: 90px;
+                                    edited => { root.filter-changed(); }
+                                }
+                                ComboBox {
+                                    min-width: 112px;
+                                    model: root.clips-kinds;
+                                    current-value <=> root.clips-kind;
+                                    selected => { root.filter-changed(); }
+                                }
+                                ComboBox {
+                                    min-width: 112px;
+                                    model: root.clips-games;
+                                    current-value <=> root.clips-game;
+                                    selected => { root.filter-changed(); }
+                                }
+                                ComboBox {
+                                    min-width: 118px;
+                                    model: root.clips-sorts;
+                                    current-value <=> root.clips-sort;
+                                    selected => { root.filter-changed(); }
+                                }
+                                Button {
+                                    text: root.clips-grid ? "List" : "Grid";
+                                    clicked => {
+                                        root.clips-grid = !root.clips-grid;
+                                        root.clips-grid-changed(root.clips-grid);
+                                    }
+                                }
+                            }
+                            if root.selection-count > 0: Rectangle {
+                                background: Theme.card;
+                                border-radius: 6px;
+                                HorizontalBox {
+                                    Text {
+                                        text: root.bulk-confirm
+                                            ? "Move " + (root.selection-count == 1 ? "this clip" : "these \{root.selection-count} clips") + " to the Recycle Bin?"
+                                            : root.selection-summary;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    if !root.bulk-confirm: Button {
+                                        text: "Select all";
+                                        clicked => { root.select-all-clips(); }
+                                    }
+                                    if !root.bulk-confirm: Button {
+                                        text: "Favorite";
+                                        clicked => { root.favorite-selected(); }
+                                    }
+                                    if !root.bulk-confirm: Button {
+                                        text: "Delete";
+                                        clicked => { root.bulk-confirm = true; }
+                                    }
+                                    if !root.bulk-confirm: Button {
+                                        text: "Clear";
+                                        clicked => { root.clear-selection(); }
+                                    }
+                                    if root.bulk-confirm: Button {
+                                        text: "Move to Recycle Bin";
+                                        primary: true;
+                                        clicked => {
+                                            root.bulk-confirm = false;
+                                            root.delete-selected();
+                                        }
+                                    }
+                                    if root.bulk-confirm: Button {
+                                        text: "Cancel";
+                                        clicked => { root.bulk-confirm = false; }
+                                    }
+                                }
+                            }
+                            if root.rename-path != "": VerticalLayout {
+                                spacing: 4px;
+                                HorizontalBox {
+                                    padding-left: 0px;
+                                    Label { text: "New name"; }
+                                    rename-field := LineEdit {
+                                        text <=> root.rename-text;
+                                        horizontal-stretch: 1;
+                                        accepted => { root.confirm-rename(); }
+                                        init => { self.focus(); self.select-all(); }
+                                    }
+                                    Text { text: ".mp4"; vertical-alignment: center; color: Palette.foreground.transparentize(35%); }
+                                    Button {
+                                        text: "Rename";
+                                        primary: true;
+                                        clicked => { root.confirm-rename(); }
+                                    }
+                                    Button {
+                                        text: "Cancel";
+                                        clicked => { root.cancel-rename(); }
+                                    }
+                                }
+                                if root.rename-error != "": Text {
+                                    text: root.rename-error;
+                                    color: #e8615a;
+                                }
+                            }
+                            if root.clips.length == 0: Text {
+                                vertical-stretch: 1;
+                                text: root.clips-count == 0
+                                    ? "No clips yet. Press " + root.hotkey + " in a game to save one."
+                                    : "No clips match. Clear the search or change the filters.";
+                                color: Theme.muted;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                            if root.clips.length > 0 && !root.clips-grid: ListView {
+                                for clip in root.clips: VerticalLayout {
+                                    if clip.heading != "": Text {
+                                        text: clip.heading;
+                                        height: 30px;
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        color: Theme.faint;
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle {
+                                        border-radius: 6px;
+                                        background: clip.selected ? Theme.hover : transparent;
+                                        HorizontalBox {
+                                            padding-left: 6px;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Check {
+                                                    checked: clip.selected;
+                                                    toggled(range) => {
+                                                        clips-keys.focus();
+                                                        root.select-clip(clip.path, range);
+                                                    }
+                                                }
+                                            }
+                                            TouchArea {
+                                                width: 22px;
+                                                mouse-cursor: pointer;
+                                                clicked => { root.toggle-favorite(clip.path); }
+                                                Text {
+                                                    text: clip.favorite ? "★" : "☆";
+                                                    font-size: 16px;
+                                                    color: clip.favorite ? #e8b931 : Palette.foreground.transparentize(45%);
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            // 16:9 frame; the picture fills it, cropped if the
+                                            // clip is another shape. Plain until the thumbnail
+                                            // arrives.
+                                            Rectangle {
+                                                width: 96px;
+                                                height: 54px;
+                                                border-radius: 4px;
+                                                clip: true;
+                                                background: Palette.foreground.transparentize(92%);
+                                                Image {
+                                                    width: parent.width;
+                                                    height: parent.height;
+                                                    source: clip.thumb;
+                                                    image-fit: cover;
+                                                }
+                                            }
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                alignment: center;
+                                                spacing: 2px;
+                                                Text {
+                                                    text: clip.name;
+                                                    overflow: elide;
+                                                    wrap: no-wrap;
+                                                }
+                                                Text {
+                                                    text: (clip.recording ? "Recording  ·  " : "") + clip.size + "  ·  " + clip.age + (clip.marks != "" ? "  ·  " + clip.marks : "");
+                                                    font-size: 12px;
+                                                    color: Theme.muted;
+                                                    overflow: elide;
+                                                    wrap: no-wrap;
+                                                }
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                HorizontalLayout {
+                                                    spacing: 6px;
+                                                    Button {
+                                                        text: "Play";
+                                                        clicked => { root.play-clip(clip.path); }
+                                                    }
+                                                    Button {
+                                                        text: "Trim";
+                                                        clicked => { root.start-trim(clip.path); }
+                                                    }
+                                                    more-button := Button {
+                                                        text: "More";
+                                                        clicked => { more.show(); }
+                                                    }
+                                                    more := PopupWindow {
+                                                        x: more-button.x + more-button.width - self.width;
+                                                        y: more-button.y + more-button.height + 4px;
+                                                        width: 170px;
+                                                        ClipMenu {
+                                                            show => { root.show-clip(clip.path); }
+                                                            rename => { root.start-rename(clip.path); }
+                                                            delete => { root.delete-clip(clip.path); }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if root.clips.length > 0 && root.clips-grid: grid := ScrollView {
+                                property <float> columns: max(1, floor(self.visible-width / 236px));
+                                property <length> cell-width: self.visible-width / self.columns;
+                                property <length> cell-height: (self.cell-width - 10px) * 9 / 16 + 56px;
+                                content-width: self.visible-width;
+                                content-height: ceil(root.clips.length / self.columns) * self.cell-height;
+                                for clip[index] in root.clips: card := Rectangle {
+                                    x: mod(index, grid.columns) * grid.cell-width;
+                                    y: floor(index / grid.columns) * grid.cell-height;
+                                    width: grid.cell-width - 10px;
+                                    height: grid.cell-height - 10px;
+                                    border-radius: 8px;
+                                    // The pointer is over the card: over its edge or text, or
+                                    // over one of the things on it (each takes the hover for
+                                    // itself while the pointer is on it).
+                                    property <bool> hovered: card-touch.has-hover || picture-touch.has-hover
+                                        || card-check.hovered || star-touch.has-hover || card-more-touch.has-hover;
+                                    background: clip.selected ? Theme.selected : self.hovered ? Theme.hover : transparent;
+                                    card-touch := TouchArea { }
+                                    picture := Rectangle {
+                                        x: 4px;
+                                        y: 4px;
+                                        width: parent.width - 8px;
+                                        height: self.width * 9 / 16;
+                                        border-radius: 6px;
+                                        clip: true;
+                                        background: Palette.foreground.transparentize(92%);
+                                        Image {
+                                            width: parent.width;
+                                            height: parent.height;
+                                            source: clip.thumb;
+                                            image-fit: cover;
+                                        }
+                                        picture-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.play-clip(clip.path); }
+                                        }
+                                        // Tick and star, on a dark patch so they show on any picture.
+                                        Rectangle {
+                                            x: 6px;
+                                            y: 6px;
+                                            width: 26px;
+                                            height: 26px;
+                                            border-radius: 6px;
+                                            background: #000000a0;
+                                            visible: clip.selected || card.hovered || root.selection-count > 0;
+                                            card-check := Check {
+                                                x: 4px;
+                                                y: 4px;
+                                                checked: clip.selected;
+                                                toggled(range) => {
+                                                    clips-keys.focus();
+                                                    root.select-clip(clip.path, range);
+                                                }
+                                            }
+                                        }
+                                        Rectangle {
+                                            x: parent.width - self.width - 6px;
+                                            y: 6px;
+                                            width: 26px;
+                                            height: 26px;
+                                            border-radius: 6px;
+                                            background: #000000a0;
+                                            visible: clip.favorite || card.hovered;
+                                            Text {
+                                                text: clip.favorite ? "★" : "☆";
+                                                font-size: 15px;
+                                                color: clip.favorite ? #e8b931 : #ffffffd0;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                            star-touch := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.toggle-favorite(clip.path); }
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        x: 6px;
+                                        y: picture.y + picture.height + 6px;
+                                        width: parent.width - 44px;
+                                        text: clip.name;
+                                        font-size: 12.5px;
+                                        overflow: elide;
+                                        wrap: no-wrap;
+                                    }
+                                    Text {
+                                        x: 6px;
+                                        y: picture.y + picture.height + 24px;
+                                        width: parent.width - 44px;
+                                        text: (clip.recording ? "Recording  ·  " : "") + clip.size + "  ·  " + clip.age + (clip.marks != "" ? "  ·  " + clip.marks : "");
+                                        font-size: 11.5px;
+                                        color: Theme.muted;
+                                        overflow: elide;
+                                        wrap: no-wrap;
+                                    }
+                                    card-more := Rectangle {
+                                        x: parent.width - self.width - 4px;
+                                        y: picture.y + picture.height + 6px;
+                                        width: 30px;
+                                        height: 30px;
+                                        border-radius: 6px;
+                                        background: card-more-touch.has-hover ? Theme.selected : transparent;
+                                        accessible-role: button;
+                                        accessible-label: "More";
+                                        Text {
+                                            text: "⋯";
+                                            font-size: 18px;
+                                            color: Theme.muted;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        card-more-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { card-menu.show(); }
+                                        }
+                                    }
+                                    card-menu := PopupWindow {
+                                        x: card-more.x + card-more.width - self.width;
+                                        y: card-more.y - 130px;
+                                        width: 170px;
+                                        ClipMenu {
+                                            with-trim: true;
+                                            trim => { root.start-trim(clip.path); }
+                                            show => { root.show-clip(clip.path); }
+                                            rename => { root.start-rename(clip.path); }
+                                            delete => { root.delete-clip(clip.path); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    visible: root.tab == 2;
+                    VerticalBox {
+                        HorizontalBox {
+                            padding-left: 0px;
+                            TabTitle { text: "Games"; }
+                            Label {
+                                text: root.windows-message != "" ? root.windows-message
+                                    : "Programs with a window open now.";
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            Button {
+                                text: "Refresh";
+                                clicked => { root.refresh-windows(); }
+                            }
+                        }
+                        ListView {
+                            vertical-stretch: 1;
+                            min-height: 90px;
+                            for window in root.windows: HorizontalBox {
+                                padding-left: 0px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 1px;
+                                    Text {
+                                        text: window.exe;
+                                        overflow: elide;
+                                        wrap: no-wrap;
+                                    }
+                                    Text {
+                                        text: window.title;
+                                        font-size: 12px;
+                                        color: Theme.muted;
+                                        overflow: elide;
+                                        wrap: no-wrap;
+                                    }
+                                    Text {
+                                        text: window.status;
+                                        font-size: 12px;
+                                        color: window.recorded ? #4caf6a : Theme.faint;
+                                        overflow: elide;
+                                        wrap: no-wrap;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        Button {
+                                            text: "Record";
+                                            enabled: root.connected && window.can-add;
+                                            clicked => { root.add-game(window.exe); }
+                                        }
+                                        Button {
+                                            text: "Never";
+                                            enabled: root.connected && window.can-never;
+                                            clicked => { root.never-record(window.exe); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        // The two lists, side by side; a name can be typed in for a game
+                        // that isn't running.
+                        HorizontalLayout {
+                            spacing: 10px;
+                            height: 178px;
+                            Card {
+                                title: "Always record";
+                                horizontal-stretch: 1;
+                                if root.always-games.length == 0: Text {
+                                    text: "Nothing yet. Games from the stores are found on their own.";
+                                    font-size: 12.5px;
+                                    color: Theme.muted;
+                                    wrap: word-wrap;
+                                }
+                                ListView {
+                                    for exe in root.always-games: HorizontalLayout {
+                                        height: 30px;
+                                        Text {
+                                            text: exe;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                            overflow: elide;
+                                        }
+                                        Button {
+                                            text: "Remove";
+                                            enabled: root.connected;
+                                            clicked => { root.remove-game(exe); }
+                                        }
+                                    }
+                                }
+                            }
+                            Card {
+                                title: "Never record";
+                                horizontal-stretch: 1;
+                                if root.never-games.length == 0: Text {
+                                    text: "Nothing yet.";
+                                    font-size: 12.5px;
+                                    color: Theme.muted;
+                                }
+                                ListView {
+                                    for exe in root.never-games: HorizontalLayout {
+                                        height: 30px;
+                                        Text {
+                                            text: exe;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                            overflow: elide;
+                                        }
+                                        Button {
+                                            text: "Remove";
+                                            enabled: root.connected;
+                                            clicked => { root.remove-never(exe); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalBox {
+                            padding-left: 0px;
+                            LineEdit {
+                                placeholder-text: "A program's name, for example Hades.exe";
+                                text <=> root.add-game-text;
+                                horizontal-stretch: 1;
+                            }
+                            Button {
+                                text: "Always record";
+                                enabled: root.connected && root.add-game-text != "";
+                                clicked => {
+                                    root.add-game(root.add-game-text);
+                                    root.add-game-text = "";
+                                }
+                            }
+                            Button {
+                                text: "Never record";
+                                enabled: root.connected && root.add-game-text != "";
+                                clicked => {
+                                    root.never-record(root.add-game-text);
+                                    root.add-game-text = "";
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    visible: root.tab == 3;
+                    VerticalLayout {
+                        settings-scroll := ScrollView {
+                            vertical-stretch: 1;
+                            HorizontalLayout {
+                                alignment: start;
+                                padding: 10px;
+                                padding-left: 4px;
+                                VerticalLayout {
+                                    width: min(760px, settings-scroll.visible-width - 24px);
+                                    alignment: start;
+                                    s0 := Section {
+                                        title: "Hotkeys";
+                                        description: "The keys that save clips, record, bookmark and take screenshots, from anywhere, even while a game has focus.";
+                                        Card {
+                                            title: "Keys";
+                                            Row {
+                                                title: "Save a clip";
+                                                description: "Keeps the last stretch of what you were playing.";
+                                                KeyField {
+                                                    keys: root.clip-caps;
+                                                    listening: root.key-capturing == 0;
+                                                    held: root.key-held;
+                                                    available: root.connected;
+                                                    start => { root.key-capture-start(0); }
+                                                    cancel => { root.key-capture-cancel(); }
+                                                }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Start or stop recording";
+                                                description: "Records until you press it again.";
+                                                KeyField {
+                                                    keys: root.record-caps;
+                                                    listening: root.key-capturing == 1;
+                                                    held: root.key-held;
+                                                    available: root.connected;
+                                                    start => { root.key-capture-start(1); }
+                                                    cancel => { root.key-capture-cancel(); }
+                                                }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Bookmark the moment";
+                                                description: "Marks it in the clip you save after, and in a recording. Trimming shows the marks.";
+                                                KeyField {
+                                                    keys: root.bookmark-caps;
+                                                    listening: root.key-capturing == 2;
+                                                    held: root.key-held;
+                                                    available: root.connected;
+                                                    start => { root.key-capture-start(2); }
+                                                    cancel => { root.key-capture-cancel(); }
+                                                }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Take a screenshot";
+                                                description: "A picture of the game at its full size, saved in the Screenshots folder inside your clips folder.";
+                                                KeyField {
+                                                    keys: root.screenshot-caps;
+                                                    listening: root.key-capturing == 3;
+                                                    held: root.key-held;
+                                                    available: root.connected;
+                                                    start => { root.key-capture-start(3); }
+                                                    cancel => { root.key-capture-cancel(); }
+                                                }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Copy screenshots to the clipboard";
+                                                description: "So a screenshot can be pasted into a chat straight away. It replaces whatever was copied before.";
+                                                Toggle { checked <=> root.s-screenshot-clipboard; toggled => { root.settings-edited(); } }
+                                            }
+                                        }
+                                        Text {
+                                            text: root.key-note != "" ? root.key-note
+                                                : !root.connected ? "Start the recorder to change keys: it does the listening."
+                                                : "Click a key to change it, then press any key or mouse side button, with Ctrl, Alt, Shift or Win if you like. Esc keeps the old key. Backspace turns the bookmark or screenshot key off. Games still get the key as usual.";
+                                            wrap: word-wrap;
+                                            font-size: 12.5px;
+                                            color: root.key-note-error ? #ef9a9a : Theme.muted;
+                                        }
+                                    }
+                                    s1 := Section {
+                                        title: "Video";
+                                        description: "How your games are captured. Higher quality looks better and takes more space.";
+                                        Card {
+                                            title: "Quality";
+                                            Row {
+                                                title: "Quality";
+                                                description: "Sets the three below together. Low is 480p at 30 fps, Standard 720p, High 1080p, Source the game's own size.";
+                                                quality-box := ComboBox {
+                                                    min-width: 120px;
+                                                    preferred-width: 180px;
+                                                    model: ["Low", "Standard", "High", "Source", "Custom"];
+                                                    current-index: root.quality;
+                                                    selected => {
+                                                        root.use-quality(self.current-index);
+                                                        root.settings-edited();
+                                                    }
+                                                }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Resolution";
+                                                description: "Bigger games are scaled down to this. Smaller ones are left as they are.";
+                                                ComboBox { min-width: 150px; preferred-width: 180px; model: root.resolutions; current-value <=> root.s-resolution; selected => { root.settings-edited(); } }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Frames per second";
+                                                description: "Smoother motion at higher values. 60 suits most games.";
+                                                NumberField { min-width: 80px; preferred-width: 110px; text <=> root.s-fps; edited => { root.settings-edited(); } }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Bitrate";
+                                                description: "Megabits per second of video. At this setting, about "
+                                                    + round(root.s-bitrate.to-float() * root.s-clip-seconds.to-float() / 8) + " MB for a "
+                                                    + root.s-clip-seconds + " s clip and "
+                                                    + (round(root.s-bitrate.to-float() * 4.5) / 10) + " GB for an hour of recording.";
+                                                NumberField { min-width: 80px; preferred-width: 110px; text <=> root.s-bitrate; edited => { root.settings-edited(); } }
+                                            }
+                                        }
+                                        Card {
+                                            title: "Encoding";
+                                            Row {
+                                                title: "Codec";
+                                                description: "HEVC gives the same quality in less space; H.264 plays everywhere.";
+                                                ComboBox { min-width: 120px; preferred-width: 180px; model: root.codecs; current-value <=> root.s-codec; selected => { root.settings-edited(); } }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Encoder";
+                                                description: root.encoder-note != "" ? root.encoder-note
+                                                    : "The graphics card encodes without slowing your games. Automatic uses the processor only where it can't.";
+                                                ComboBox { min-width: 160px; preferred-width: 200px; model: root.encoders; current-value <=> root.s-encoder; selected => { root.settings-edited(); } }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Show the mouse cursor";
+                                                description: "Leave off for games that hide it themselves.";
+                                                Toggle { checked <=> root.s-capture-cursor; toggled => { root.settings-edited(); } }
+                                            }
+                                        }
+                                    }
+                                    s2 := Section {
+                                        title: "Audio";
+                                        description: "What you hear in your clips. Each source is kept as its own track, so it can be adjusted later.";
+                                        Card {
+                                            title: "Sources";
+                                            Row {
+                                                title: "Desktop audio";
+                                                description: "Everything your PC plays: the game, voice chat, music.";
+                                                Toggle { checked <=> root.s-desktop-audio; toggled => { root.settings-edited(); } }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Microphone";
+                                                description: "Your voice, on a separate track.";
+                                                Toggle { checked <=> root.s-microphone; toggled => { root.settings-edited(); } }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Audio bitrate";
+                                                description: "Kilobits per second for each track.";
+                                                ComboBox { min-width: 120px; preferred-width: 180px; model: root.audio-bitrates; current-value <=> root.s-audio-bitrate; selected => { root.settings-edited(); } }
+                                            }
+                                        }
+                                    }
+                                    s3 := Section {
+                                        title: "Games";
+                                        description: "Which programs Feather records. The lists of games to always or never record are on the Games tab.";
+                                        Card {
+                                            title: "Detection";
+                                            Row {
+                                                title: "Record installed games automatically";
+                                                description: "Games from Steam, Epic, GOG, Xbox, EA, Ubisoft, Riot and Rockstar.";
+                                                Toggle { checked <=> root.s-auto-detect; toggled => { root.settings-edited(); } }
+                                            }
+                                        }
+                                    }
+                                    s4 := Section {
+                                        title: "Clips and buffer";
+                                        description: "How long clips are, how much Feather keeps ready to save, and where clips go.";
+                                        Card {
+                                            title: "Clips";
+                                            Row {
+                                                title: "Clip length";
+                                                description: "Seconds saved when you press the hotkey.";
+                                                NumberField { min-width: 80px; preferred-width: 110px; text <=> root.s-clip-seconds; edited => { root.settings-edited(); } }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Record whole game sessions";
+                                                description: "Records every game from start to finish, as well as keeping the buffer.";
+                                                Toggle { checked <=> root.s-auto-record; toggled => { root.settings-edited(); } }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Clips folder";
+                                                description: "Leave empty for Videos\\Feather.";
+                                                LineEdit { min-width: 140px; preferred-width: 260px; text <=> root.s-clips-folder; edited => { root.settings-edited(); } }
+                                            }
+                                        }
+                                        Card {
+                                            title: "Buffer";
+                                            Row {
+                                                title: "Buffer length";
+                                                description: "Seconds of gameplay kept ready, so a clip can reach back this far.";
+                                                NumberField { min-width: 80px; preferred-width: 110px; text <=> root.s-buffer-seconds; edited => { root.settings-edited(); } }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Keep the buffer in";
+                                                description: "Automatic uses memory when it fits under the limit below, and the disk when it doesn't.";
+                                                ComboBox { min-width: 120px; preferred-width: 180px; model: root.storages; current-value <=> root.s-buffer-storage; selected => { root.settings-edited(); } }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Memory limit";
+                                                description: "Megabytes of memory the buffer may use.";
+                                                NumberField { min-width: 80px; preferred-width: 110px; text <=> root.s-buffer-memory; edited => { root.settings-edited(); } }
+                                            }
+                                        }
+                                    }
+                                    s5 := Section {
+                                        title: "Sounds and startup";
+                                        description: "The sounds Feather plays, and how it starts.";
+                                        Card {
+                                            title: "Sounds and notices";
+                                            Row {
+                                                title: "Show a notice in the game";
+                                                description: "A small line in the top right corner when a clip, bookmark or screenshot is taken. Games in exclusive fullscreen can't show it.";
+                                                Toggle { checked <=> root.s-game-notices; toggled => { root.settings-edited(); } }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Play sounds";
+                                                description: "So you know a clip, bookmark or screenshot was taken without leaving the game.";
+                                                Toggle { checked <=> root.s-save-sound; toggled => { root.settings-edited(); } }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Volume";
+                                                description: "From 0 to 100.";
+                                                NumberField { min-width: 80px; preferred-width: 110px; enabled: root.s-save-sound; text <=> root.s-sound-volume; edited => { root.settings-edited(); } }
+                                            }
+                                            Divider { }
+                                            Row {
+                                                title: "Your own sound";
+                                                description: "A .wav file played when a clip is saved, instead of the built-in sound. Leave empty for the built-in.";
+                                                LineEdit { min-width: 140px; preferred-width: 260px; enabled: root.s-save-sound; text <=> root.s-custom-sound; edited => { root.settings-edited(); } }
+                                            }
+                                        }
+                                        Card {
+                                            title: "Startup";
+                                            Row {
+                                                title: "Start with Windows";
+                                                description: root.start-note != "" ? root.start-note : "Feather starts in the tray when you sign in, ready to clip.";
+                                                Toggle {
+                                                    enabled: root.connected;
+                                                    checked: root.start-with-windows;
+                                                    toggled(on) => { root.set-start-with-windows(on); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        // Changes wait here until applied, since some restart capture. Out
+                        // of the way while there is nothing to apply or say.
+                        if root.settings-dirty || root.settings-message != "": Rectangle {
+                            background: Theme.card;
+                            border-radius: 8px;
+                            HorizontalLayout {
+                                padding: 10px;
+                                padding-left: 16px;
+                                spacing: 8px;
+                                Text {
+                                    text: root.settings-message != "" ? root.settings-message
+                                        : "You have changes that aren't applied yet.";
+                                    color: root.settings-error ? #e8615a : Theme.muted;
+                                    wrap: word-wrap;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                Button {
+                                    text: "Revert";
+                                    enabled: root.settings-loaded && root.settings-dirty;
+                                    clicked => { root.revert-settings(); }
+                                }
+                                Button {
+                                    text: "Apply";
+                                    primary: true;
+                                    enabled: root.settings-loaded && root.connected && root.settings-dirty;
+                                    clicked => { root.apply-settings(); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    visible: root.tab == 4;
+                    VerticalBox {
+                        alignment: start;
+                        TabTitle { text: "Feather " + root.version; }
+                        Value {
+                            text: "A game clip recorder that stays out of your way. Your clips stay on your PC. No account, no paywall, no ads, and nothing deleted that you did not ask to delete.";
+                        }
+                        HorizontalBox {
+                            padding-left: 0px;
+                            alignment: start;
+                            Button {
+                                text: "Open clips folder";
+                                clicked => { root.open-clips-folder(); }
+                            }
+                            Button {
+                                text: "Open logs folder";
+                                clicked => { root.open-logs-folder(); }
+                            }
+                            Button {
+                                text: "Source code";
+                                clicked => { root.open-source-page(); }
+                            }
+                        }
+                        Value {
+                            text: "The logs say what Feather did and why. They are the first thing to look at, or to send along, when something goes wrong.";
+                            color: Theme.muted;
+                            font-size: 12.5px;
+                        }
+                        Value {
+                            text: "Copyright © 2026 JuicyMangoCode. Feather is free software under the GNU General Public License, version 3 or later: you may share and change it under those terms. It comes with no warranty.";
+                            color: Theme.muted;
+                            font-size: 12.5px;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            AboutSlint {
+                                width: 220px;
+                                height: 130px;
+                            }
+                        }
+                    }
+                }
+            }
+            Text {
+                text: root.notice;
+                color: root.notice-error ? #d13438 : Palette.foreground.transparentize(35%);
+                overflow: elide;
+            }
+        }
+    }
+    if nav.hint != "": NavHint {
+        x: nav.width + 6px;
+        y: nav.hint-y - self.height / 2;
+        text: nav.hint;
+    }
+}

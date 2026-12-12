@@ -1,0 +1,22 @@
+[package]
+name = "featherctl"
+description = "Command-line client for a running Feather recorder."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish.workspace = true
+
+[dependencies]
+feather-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[build-dependencies]
+embed-resource = "3.0.12"

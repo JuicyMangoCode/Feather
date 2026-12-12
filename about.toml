@@ -1,0 +1,18 @@
+# What cargo-about gathers into THIRD-PARTY-LICENSES.html for each release.
+# Keep the list in step with deny.toml.
+targets = ["x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# Feather's own crates are GPL-3.0-or-later; their license is the LICENSE file itself.
+private = { ignore = true }
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "Zlib",
+    "LicenseRef-Slint-Royalty-free-2.0",
+]
