@@ -33,6 +33,7 @@ pub mod mp4_finish;
 pub mod mp4_tracks;
 pub mod mp4_trim;
 pub mod notice;
+pub mod notice_art;
 pub mod packet;
 pub mod picture;
 pub mod ring;

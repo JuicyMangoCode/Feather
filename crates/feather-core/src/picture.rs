@@ -23,6 +23,59 @@ pub enum PictureError {
 }
 
 impl Frame {
+    /// A small copy that fills `width` by `height` exactly, cropping the longer side
+    /// around the middle. Each pixel is the average of the block it covers, so a full
+    /// frame shrinks without shimmer. `None` if the frame is empty or mis-sized.
+    #[must_use]
+    pub fn thumbnail(&self, width: u32, height: u32) -> Option<Self> {
+        let (source_w, source_h) = (self.width as usize, self.height as usize);
+        let (out_w, out_h) = (width as usize, height as usize);
+        if out_w == 0
+            || out_h == 0
+            || source_w < out_w
+            || source_h < out_h
+            || self.bgra.len() != source_w * source_h * 4
+        {
+            return None;
+        }
+        // The largest window of the output's shape that fits in the source.
+        let (crop_w, crop_h) = if source_w * out_h > source_h * out_w {
+            (source_h * out_w / out_h, source_h)
+        } else {
+            (source_w, source_w * out_h / out_w)
+        };
+        let (left, top) = ((source_w - crop_w) / 2, (source_h - crop_h) / 2);
+        let mut bgra = Vec::with_capacity(out_w * out_h * 4);
+        for y in 0..out_h {
+            let rows = top + y * crop_h / out_h
+                ..top + ((y + 1) * crop_h / out_h).max(y * crop_h / out_h + 1);
+            for x in 0..out_w {
+                let columns = left + x * crop_w / out_w
+                    ..left + ((x + 1) * crop_w / out_w).max(x * crop_w / out_w + 1);
+                let mut sums = [0_usize; 3];
+                for row in rows.clone() {
+                    let line = &self.bgra[(row * source_w + columns.start) * 4..];
+                    for pixel in line.as_chunks::<4>().0.iter().take(columns.len()) {
+                        for (sum, &value) in sums.iter_mut().zip(pixel) {
+                            *sum += usize::from(value);
+                        }
+                    }
+                }
+                let count = rows.len() * columns.len();
+                bgra.extend(
+                    sums.iter()
+                        .map(|&sum| u8::try_from(sum / count).unwrap_or(u8::MAX)),
+                );
+                bgra.push(u8::MAX);
+            }
+        }
+        Some(Self {
+            width,
+            height,
+            bgra,
+        })
+    }
+
     /// Writes the frame to `out` as an opaque RGB PNG. The capture's alpha channel says
     /// nothing useful about a game's picture, so it is dropped.
     pub fn write_png(&self, out: impl Write) -> Result<(), PictureError> {
@@ -52,6 +105,26 @@ impl Frame {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn thumbnail_crops_the_middle_and_averages() {
+        // 4x2: left half black, right half white. A 1x1 thumbnail keeps the middle 2x2.
+        let mut bgra = Vec::new();
+        for _ in 0..2 {
+            for x in 0..4 {
+                let value = if x < 2 { 0 } else { 255 };
+                bgra.extend_from_slice(&[value, value, value, 255]);
+            }
+        }
+        let frame = Frame {
+            width: 4,
+            height: 2,
+            bgra,
+        };
+        let small = frame.thumbnail(1, 1).expect("fits");
+        assert_eq!(small.bgra, [127, 127, 127, 255]);
+        assert_eq!(frame.thumbnail(8, 8), None);
+    }
+
     use super::*;
 
     #[test]

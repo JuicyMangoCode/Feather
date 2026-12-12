@@ -27,6 +27,7 @@ use feather_core::encoding::{EncoderPicker, Engine, STRIKES};
 use feather_core::feedback::Cue;
 use feather_core::hotkey::{Hotkey, Pick};
 use feather_core::notice::RepeatFilter;
+use feather_core::notice_art::{Card, Kind, PREVIEW};
 use feather_core::picture::Frame;
 use feather_core::time::spoken_length;
 use feather_core::{Codec, Config, MediaTime, disk};
@@ -454,24 +455,32 @@ impl Supervisor {
         }
     }
 
-    /// Says `text` where the player is looking: over the game while one is being recorded
-    /// (if notices are on), otherwise as a Windows notification titled `title`. Bad news
-    /// is always a Windows notification as well, so it can be read again later.
-    fn announce(&self, title: &str, text: &str, good: bool) {
+    /// Says what happened where the player is looking: `card` over the game while one is
+    /// being recorded (if notices are on), otherwise a Windows notification with the
+    /// card's title and `text`. Bad news is always a Windows notification as well, so it
+    /// can be read again later.
+    fn announce(&self, card: Card, text: &str) {
+        let bad = card.kind == Kind::Failure;
+        let title = card.title.clone();
+        if !self.show_over_game(card) || bad {
+            self.tray.notify(&title, text, bad);
+        }
+    }
+
+    /// Shows `card` over the game being recorded. `false` if there is no game, notices
+    /// are off, or the notice window could not be made.
+    fn show_over_game(&self, card: Card) -> bool {
         let game = self
             .session
             .as_ref()
             .filter(|_| !self.stopped)
             .map(|session| session.window().handle);
-        let shown = match (&self.toast, game) {
+        match (&self.toast, game) {
             (Some(toast), Some(window)) if self.config.game_notices => {
-                toast.show(title, good, Some(window));
+                toast.show(card, Some(window));
                 true
             }
             _ => false,
-        };
-        if !shown || !good {
-            self.tray.notify(title, text, !good);
         }
     }
 
@@ -589,7 +598,10 @@ impl Supervisor {
             Err(failure) => {
                 tracing::warn!("{}", failure.message);
                 if self.refusals.allow(&failure.message, Instant::now()) {
-                    self.announce("No clip saved", &failure.message, false);
+                    self.announce(
+                        Card::new(Kind::Failure, "Clip not saved", failure.message.as_str()),
+                        &failure.message,
+                    );
                 }
             }
         }
@@ -614,22 +626,42 @@ impl Supervisor {
                     .file_name()
                     .map(|n| n.to_string_lossy())
                     .unwrap_or_default();
-                self.announce(&format!("Saved a {seconds} s clip"), &name, true);
+                self.announce(
+                    Card::new(Kind::Clip, "Clip saved", format!("Last {seconds} seconds")),
+                    &name,
+                );
             }
-            SaveOutcome::Shot(path) => {
+            SaveOutcome::Shot {
+                path,
+                preview,
+                copied,
+            } => {
                 let name = path
                     .file_name()
                     .map(|n| n.to_string_lossy())
                     .unwrap_or_default();
-                self.announce("Saved a screenshot", &name, true);
+                let detail = if *copied {
+                    "Copied to clipboard"
+                } else {
+                    name.as_ref()
+                };
+                let mut card = Card::new(Kind::Screenshot, "Screenshot saved", detail);
+                card.preview.clone_from(preview);
+                self.announce(card, &name);
             }
             SaveOutcome::Failed(message) => {
                 self.player.play(Cue::Refused);
-                self.announce("Clip failed", message, false);
+                self.announce(
+                    Card::new(Kind::Failure, "Clip not saved", message.as_str()),
+                    message,
+                );
             }
             SaveOutcome::ShotFailed(message) => {
                 self.player.play(Cue::Refused);
-                self.announce("Screenshot failed", message, false);
+                self.announce(
+                    Card::new(Kind::Failure, "Screenshot not saved", message.as_str()),
+                    message,
+                );
             }
         }
     }
@@ -1045,11 +1077,11 @@ impl Supervisor {
             recording.bookmark(now, dir);
         }
         tracing::info!(held = self.marks.len(), "bookmarked");
-        if let (Some(toast), Some(session), true) =
-            (&self.toast, &self.session, self.config.game_notices)
-        {
-            toast.show("Bookmarked", true, Some(session.window().handle));
-        }
+        let detail = match self.marks.len() {
+            1 => String::from("1 bookmark"),
+            count => format!("{count} bookmarks"),
+        };
+        self.show_over_game(Card::new(Kind::Bookmark, "Bookmarked", detail));
     }
 
     /// The screenshot hotkey: a picture of the game as it is now, at its own size, saved
@@ -1119,15 +1151,14 @@ impl Supervisor {
         tracing::info!(game = %exe, automatic, "long recording started");
         self.player.play(Cue::RecordingStarted);
         let stop_key = key_name(self.config.record_key());
+        let card = Card::new(Kind::Recording, "Recording", format!("{stop_key} stops it"));
         if automatic {
             self.announce(
-                &format!("Recording {exe}. {stop_key} stops it"),
-                "The whole session is being saved.",
-                true,
+                card,
+                &format!("The whole {exe} session is being saved. {stop_key} stops it."),
             );
-        } else if let (Some(toast), true) = (&self.toast, self.config.game_notices) {
-            let window = self.session.as_ref().map(|s| s.window().handle);
-            toast.show(&format!("Recording. {stop_key} stops it"), true, window);
+        } else {
+            self.show_over_game(card);
         }
         self.long.current = Some(recording);
         self.long.last_pump = Some(Instant::now());
@@ -1230,12 +1261,12 @@ impl Supervisor {
                 tracing::info!(file = %path.display(), seconds, "recording saved");
                 publish_saved(&self.events, &path);
                 self.announce(
-                    &format!(
-                        "Saved a {} recording",
-                        spoken_length(Duration::from_secs(seconds))
+                    Card::new(
+                        Kind::Recording,
+                        "Recording saved",
+                        spoken_length(Duration::from_secs(seconds)),
                     ),
                     &name,
-                    true,
                 );
             }
             Finished::Failed { message, kept } => {
@@ -1630,9 +1661,18 @@ fn open_settings() {
 
 #[derive(Debug)]
 enum SaveOutcome {
-    Saved { path: PathBuf, seconds: u64 },
+    Saved {
+        path: PathBuf,
+        seconds: u64,
+    },
     Failed(String),
-    Shot(PathBuf),
+    Shot {
+        path: PathBuf,
+        /// A small copy of the picture for the notice over the game.
+        preview: Option<Frame>,
+        /// Whether it also went to the clipboard.
+        copied: bool,
+    },
     ShotFailed(String),
 }
 
@@ -1700,9 +1740,11 @@ fn save_loop(
                 to_clipboard,
             } => {
                 let outcome = match save_shot(&frame, free_name(path), to_clipboard) {
-                    Ok(path) => {
-                        tracing::info!(file = %path.display(), "screenshot saved");
-                        SaveOutcome::Shot(path)
+                    Ok(saved) => {
+                        if let SaveOutcome::Shot { path, .. } = &saved {
+                            tracing::info!(file = %path.display(), "screenshot saved");
+                        }
+                        saved
                     }
                     Err(message) => {
                         tracing::error!("screenshot failed: {message}");
@@ -1756,15 +1798,18 @@ fn save_shot(
     frame: &Receiver<feather_win::Result<Frame>>,
     path: PathBuf,
     to_clipboard: bool,
-) -> Result<PathBuf, String> {
+) -> Result<SaveOutcome, String> {
     let frame = frame
         .recv_timeout(SHOT_WAIT)
         .map_err(|_| String::from("the game stopped being recorded"))?
         .map_err(|e| format!("{e:#}"))?;
     // The file is what matters; a busy clipboard only costs the paste.
-    if to_clipboard && let Err(error) = feather_win::clipboard::set_image(&frame) {
-        tracing::warn!("screenshot not copied to the clipboard: {error:#}");
-    }
+    let copied = to_clipboard
+        && feather_win::clipboard::set_image(&frame)
+            .map_err(|error| {
+                tracing::warn!("screenshot not copied to the clipboard: {error:#}");
+            })
+            .is_ok();
     let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| failed(&e))?;
@@ -1781,7 +1826,12 @@ fn save_shot(
     if written.is_err() {
         let _ = std::fs::remove_file(&partial);
     }
-    written.map(|()| path)
+    written.map(|()| SaveOutcome::Shot {
+        path,
+        // Twice the size it is shown at, so it stays sharp on scaled displays.
+        preview: frame.thumbnail(PREVIEW.0 * 2, PREVIEW.1 * 2),
+        copied,
+    })
 }
 
 /// `path`, or the same name with ` (2)`, ` (3)`... before the extension if it is taken.

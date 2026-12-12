@@ -17,8 +17,8 @@ The first release.
   session. They are written so that a crash loses at most the last second.
 - Bookmarks while playing, shown later in the trim editor.
 - Screenshots: a full-size PNG on a hotkey, also copied to the clipboard.
-- A small notice over the game when a clip, bookmark or screenshot is taken, drawn as an
-  ordinary window with nothing placed inside the game.
+- A notice over the game when a clip, bookmark or screenshot is taken, with a preview
+  for screenshots. It is an ordinary window; nothing is placed inside the game.
 - Quality presets from 480p to the game's own resolution, with H.264 or HEVC.
 - Hardware encoding on NVIDIA, AMD and Intel graphics, with a fallback to the processor
   at up to 720p when there is no hardware encoder or it keeps failing.
