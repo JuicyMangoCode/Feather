@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+early_access: true
+
+reviews:
+  profile: assertive
+  request_changes_workflow: true
+  high_level_summary: true
+  poem: false
+  auto_review:
+    enabled: true
+    drafts: false
+  slop_detection:
+    enabled: true
+  path_filters:
+    - "!target/**"
+    - "!**/Cargo.lock"
+  path_instructions:
+    - path: "**/*.rs"
+      instructions: |
+        Flag unwrap() and expect() outside tests unless failure is truly impossible.
+        Every unsafe block needs a SAFETY comment explaining why it is sound.
+        Watch for blocking calls on the capture and encoding threads.
+  tools:
+    clippy:
+      enabled: true
+
+chat:
+  auto_reply: true
